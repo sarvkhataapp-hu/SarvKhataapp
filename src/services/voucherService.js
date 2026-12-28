@@ -72,14 +72,19 @@ export async function createVoucher(shopId, voucherData) {
         : null,
     };
     await upsertCachedVoucher(localRow);
-    await addKhataEntry(shopId, {
-      party_id: payload.party_id,
-      entry_type: payload.voucher_type === 'receipt' ? 'credit' : 'debit',
-      amount: payload.amount,
-      payment_mode: payload.payment_mode,
-      note: `${payload.voucher_type === 'receipt' ? 'Receipt' : 'Payment'} ${payload.voucher_no}${payload.notes ? ` - ${payload.notes}` : ''}`,
-      entry_date: payload.voucher_date,
-    });
+    await addKhataEntry(
+      shopId,
+      {
+        id: payload.id,
+        party_id: payload.party_id,
+        entry_type: payload.voucher_type === 'receipt' ? 'credit' : 'debit',
+        amount: payload.amount,
+        payment_mode: payload.payment_mode,
+        note: `${payload.voucher_type === 'receipt' ? 'Receipt' : 'Payment'} ${payload.voucher_no}${payload.notes ? ` - ${payload.notes}` : ''}`,
+        entry_date: payload.voucher_date,
+      },
+      { skipQueue: true }
+    );
     await enqueueOfflineAction(shopId, 'create_voucher', payload);
     return localRow;
   }
@@ -93,6 +98,7 @@ export async function createVoucher(shopId, voucherData) {
   if (error) throw error;
 
   await addKhataEntry(shopId, {
+    id: payload.id,
     party_id: payload.party_id,
     entry_type: payload.voucher_type === 'receipt' ? 'credit' : 'debit',
     amount: payload.amount,

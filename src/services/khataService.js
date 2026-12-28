@@ -31,7 +31,7 @@ export async function getPartyLedger(shopId, partyId) {
   }
 }
 
-export async function addKhataEntry(shopId, entryData) {
+export async function addKhataEntry(shopId, entryData, options = {}) {
   const amount = Number(entryData.amount || 0);
   if (amount <= 0) throw new Error('Amount 0 se zyada hona chahiye.');
 
@@ -59,8 +59,24 @@ export async function addKhataEntry(shopId, entryData) {
         current_balance: Number(party.current_balance || 0) + delta,
       });
     }
-    await enqueueOfflineAction(shopId, 'khata_entry', payload);
+    if (!options.skipQueue) {
+      await enqueueOfflineAction(shopId, 'khata_entry', payload);
+    }
     return localEntry;
+  }
+
+  const { data: existingEntry, error: existingErr } = await supabase
+    .from('khata_ledger')
+    .select('*')
+    .eq('id', payload.id)
+    .eq('shop_id', shopId)
+    .maybeSingle();
+
+  if (existingErr) throw existingErr;
+
+  if (existingEntry) {
+    await upsertCachedKhataEntry(existingEntry);
+    return existingEntry;
   }
 
   const { data: inserted, error } = await supabase

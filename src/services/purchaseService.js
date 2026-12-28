@@ -1,11 +1,4 @@
 import { supabase } from './supabaseClient';
-import {
-  getCachedInvoices,
-  upsertCachedInvoice,
-  upsertCachedItem,
-  enqueueOfflineAction,
-  offlineDb,
-} from '../db/offlineDb';
 import { addKhataEntry } from './khataService';
 import { saveItem } from './itemService';
 import { generateUUID } from '../utils/formatters';
@@ -13,24 +6,16 @@ import { generateUUID } from '../utils/formatters';
 export async function getPurchaseInvoices(shopId) {
   if (!shopId) return [];
 
-  try {
-    const { data, error } = await supabase
-      .from('invoices')
-      .select('*, invoice_items(*)')
-      .eq('shop_id', shopId)
-      .eq('invoice_type', 'purchase')
-      .order('invoice_date', { ascending: false })
-      .limit(100);
+  const { data, error } = await supabase
+    .from('invoices')
+    .select('*, invoice_items(*)')
+    .eq('shop_id', shopId)
+    .eq('invoice_type', 'purchase')
+    .order('invoice_date', { ascending: false })
+    .limit(100);
 
-    if (error) throw error;
-    return data || [];
-  } catch (err) {
-    if (!navigator.onLine) {
-      const all = await getCachedInvoices(shopId);
-      return all.filter((inv) => inv.invoice_type === 'purchase');
-    }
-    throw err;
-  }
+  if (error) throw error;
+  return data || [];
 }
 
 export async function createPurchaseInvoice(shopId, purchasePayload, lineItems) {
@@ -48,77 +33,6 @@ export async function createPurchaseInvoice(shopId, purchasePayload, lineItems) 
       : paidAmount > 0
       ? 'partial'
       : 'unpaid';
-
-  if (!navigator.onLine) {
-    const offlineId = invoiceId;
-    const invRow = {
-      id: offlineId,
-      shop_id: shopId,
-      party_id: purchasePayload.party_id || null,
-      invoice_no: purchasePayload.supplier_invoice_no || `PUR-${Date.now()}`,
-      supplier_invoice_no: purchasePayload.supplier_invoice_no || null,
-      invoice_type: 'purchase',
-      customer_name: purchasePayload.supplier_name || 'Supplier',
-      subtotal: Number(purchasePayload.subtotal || 0),
-      discount_amount: Number(purchasePayload.discount_amount || 0),
-      tax_amount: Number(purchasePayload.tax_amount || 0),
-      cgst_amount: Number(purchasePayload.cgst_amount || 0),
-      sgst_amount: Number(purchasePayload.sgst_amount || 0),
-      round_off: Number(purchasePayload.round_off || 0),
-      grand_total: grandTotal,
-      paid_amount: paidAmount,
-      payment_mode: purchasePayload.payment_mode || 'cash',
-      payment_status: paymentStatus,
-      invoice_date: purchasePayload.invoice_date || new Date().toISOString(),
-      due_date: purchasePayload.due_date || null,
-    };
-
-    const itemRows = lineItems.map((it, idx) => ({
-      id: `offline-pur-it-${Date.now()}-${idx}`,
-      shop_id: shopId,
-      invoice_id: offlineId,
-      item_id: it.item_id || null,
-      item_name: it.item_name,
-      batch_no: it.batch_no || null,
-      expiry_date: it.expiry_date || null,
-      qty: Number(it.qty || 0),
-      free_qty: Number(it.free_qty || 0),
-      pack_size: parseInt(it.pack_size || 1, 10),
-      unit: it.unit || 'pcs',
-      rate: Number(it.purchase_rate || 0),
-      mrp: Number(it.mrp || 0),
-      gst_rate: Number(it.gst_rate || 0),
-      tax_amount: Number(it.tax_amount || 0),
-      total: Number(it.total || 0),
-    }));
-
-    await upsertCachedInvoice(invRow, itemRows);
-
-    for (const it of lineItems) {
-      if (it.item_id) {
-        const localItem = await offlineDb.items.get(it.item_id);
-        if (localItem) {
-          const addQty = Number(it.qty || 0) + Number(it.free_qty || 0);
-          await upsertCachedItem({
-            ...localItem,
-            stock_qty: Number(localItem.stock_qty || 0) + addQty,
-            batch_no: it.batch_no || localItem.batch_no,
-            expiry_date: it.expiry_date || localItem.expiry_date,
-            purchase_price: Number(it.purchase_rate || localItem.purchase_price),
-            mrp: Number(it.mrp || localItem.mrp),
-            selling_price: Number(it.selling_rate || localItem.selling_price),
-          });
-        }
-      }
-    }
-
-    await enqueueOfflineAction(shopId, 'create_purchase', {
-      purchasePayload: { ...purchasePayload, id: invoiceId },
-      lineItems,
-    });
-
-    return { ...invRow, invoice_items: itemRows };
-  }
 
   // 1. Insert purchase invoice header
   const { data: insertedInv, error: invErr } = await supabase
@@ -267,7 +181,7 @@ export async function createPurchaseInvoice(shopId, purchasePayload, lineItems) 
       .single();
 
     if (itemRow) {
-      const { data: updatedItem } = await supabase
+      await supabase
         .from('items')
         .update({
           stock_qty: totalBatchStock > 0 ? totalBatchStock : Number(itemRow.stock_qty || 0) + addQty,
@@ -284,13 +198,7 @@ export async function createPurchaseInvoice(shopId, purchasePayload, lineItems) 
               : itemRow.selling_price,
         })
         .eq('id', it.item_id)
-        .eq('shop_id', shopId)
-        .select()
-        .single();
-
-      if (updatedItem) {
-        await upsertCachedItem(updatedItem);
-      }
+        .eq('shop_id', shopId);
     }
   }
 
@@ -307,7 +215,6 @@ export async function createPurchaseInvoice(shopId, purchasePayload, lineItems) 
     });
   }
 
-  await upsertCachedInvoice(insertedInv, insertedItems || []);
   return { ...insertedInv, invoice_items: insertedItems || [] };
 }
 
@@ -355,16 +262,13 @@ export async function cancelPurchaseInvoice(shopId, invoiceId, reason = '') {
       .single();
 
     if (itemRow) {
-      const { data: updatedItem } = await supabase
+      await supabase
         .from('items')
         .update({
           stock_qty: Math.max(0, Number(itemRow.stock_qty || 0) - deductQty),
         })
         .eq('id', it.item_id)
-        .eq('shop_id', shopId)
-        .select()
-        .single();
-      if (updatedItem) await upsertCachedItem(updatedItem);
+        .eq('shop_id', shopId);
     }
   }
 
@@ -399,7 +303,6 @@ export async function cancelPurchaseInvoice(shopId, invoiceId, reason = '') {
     .single();
 
   if (upErr) throw upErr;
-  await upsertCachedInvoice(cancelledInv, cancelledInv.invoice_items || []);
   return cancelledInv;
 }
 

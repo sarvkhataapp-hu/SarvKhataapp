@@ -1,13 +1,4 @@
 import { supabase } from './supabaseClient';
-import {
-  cacheInvoices,
-  getCachedInvoices,
-  upsertCachedInvoice,
-  upsertCachedItem,
-  upsertCachedParty,
-  enqueueOfflineAction,
-  offlineDb,
-} from '../db/offlineDb';
 import { saveParty } from './partyService';
 import { addKhataEntry } from './khataService';
 import { generateUUID } from '../utils/formatters';
@@ -17,46 +8,29 @@ export async function generateInvoiceNo(shopId) {
   const ym = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`;
   const prefix = `INV-${ym}-`;
 
-  try {
-    if (!navigator.onLine) {
-      const cached = await getCachedInvoices(shopId);
-      const count = cached.filter((i) => i.invoice_no?.startsWith(prefix)).length;
-      return `${prefix}${String(count + 1).padStart(3, '0')}`;
-    }
+  const { count, error } = await supabase
+    .from('invoices')
+    .select('id', { count: 'exact', head: true })
+    .eq('shop_id', shopId)
+    .ilike('invoice_no', `${prefix}%`);
 
-    const { count, error } = await supabase
-      .from('invoices')
-      .select('id', { count: 'exact', head: true })
-      .eq('shop_id', shopId)
-      .ilike('invoice_no', `${prefix}%`);
-
-    if (error) throw error;
-    return `${prefix}${String((count || 0) + 1).padStart(3, '0')}`;
-  } catch {
-    return `${prefix}${String(Math.floor(100 + Math.random() * 900))}`;
-  }
+  if (error) throw error;
+  return `${prefix}${String((count || 0) + 1).padStart(3, '0')}`;
 }
 
 export async function getShopInvoices(shopId) {
   if (!shopId) return [];
 
-  try {
-    const { data, error } = await supabase
-      .from('invoices')
-      .select('*, invoice_items(*)')
-      .eq('shop_id', shopId)
-      .order('invoice_date', { ascending: false })
-      .limit(100);
+  const { data, error } = await supabase
+    .from('invoices')
+    .select('*, invoice_items(*)')
+    .eq('shop_id', shopId)
+    .eq('invoice_type', 'sale')
+    .order('invoice_date', { ascending: false })
+    .limit(100);
 
-    if (error) throw error;
-    await cacheInvoices(shopId, data || []);
-    return data || [];
-  } catch (err) {
-    if (!navigator.onLine) {
-      return await getCachedInvoices(shopId);
-    }
-    throw err;
-  }
+  if (error) throw error;
+  return data || [];
 }
 
 export async function createInvoice(shopId, invoicePayload, cartItems) {
@@ -75,82 +49,6 @@ export async function createInvoice(shopId, invoicePayload, cartItems) {
       : paidAmount > 0
       ? 'partial'
       : 'unpaid';
-
-  // Offline handling
-  if (!navigator.onLine) {
-    const offlineInvId = invoiceId;
-    const invRow = {
-      id: offlineInvId,
-      shop_id: shopId,
-      party_id: resolvedPartyId,
-      invoice_no: invoicePayload.invoice_no,
-      invoice_type: 'sale',
-      customer_name: invoicePayload.customer_name || 'Walk-in Customer',
-      customer_phone: invoicePayload.customer_phone || null,
-      subtotal: Number(invoicePayload.subtotal || 0),
-      discount_amount: Number(invoicePayload.discount_amount || 0),
-      tax_amount: Number(invoicePayload.tax_amount || 0),
-      grand_total: grandTotal,
-      paid_amount: paidAmount,
-      payment_mode: invoicePayload.payment_mode || 'cash',
-      payment_split: invoicePayload.payment_split || null,
-      payment_status: paymentStatus,
-      notes: invoicePayload.notes || null,
-      doctor_name: invoicePayload.doctor_name || null,
-      patient_name: invoicePayload.patient_name || null,
-      patient_age: invoicePayload.patient_age || null,
-      invoice_date: invoicePayload.invoice_date || new Date().toISOString(),
-    };
-
-    const itemRows = cartItems.map((c, idx) => ({
-      id: `offline-item-${Date.now()}-${idx}`,
-      shop_id: shopId,
-      invoice_id: offlineInvId,
-      item_id: c.item_id || null,
-      item_name: c.item_name,
-      batch_no: c.batch_no || null,
-      expiry_date: c.expiry_date || null,
-      qty: Number(c.qty),
-      unit: c.unit || 'pcs',
-      sell_mode: c.sell_mode || 'strip',
-      pack_size: parseInt(c.pack_size || 1, 10),
-      mrp: Number(c.mrp || 0),
-      rate: Number(c.rate),
-      gst_rate: Number(c.gst_rate || 0),
-      tax_amount: Number(c.tax_amount || 0),
-      total: Number(c.total),
-    }));
-
-    await upsertCachedInvoice(invRow, itemRows);
-
-    // Deduct stock locally
-    for (const c of cartItems) {
-      if (c.item_id) {
-        const localItem = await offlineDb.items.get(c.item_id);
-        if (localItem) {
-          const pack = Math.max(1, parseInt(c.pack_size || 1, 10));
-          const deductQty =
-            c.sell_mode === 'loose' && pack > 1
-              ? Number(c.qty) / pack
-              : Number(c.qty);
-          await upsertCachedItem({
-            ...localItem,
-            stock_qty: Math.max(
-              0,
-              Number((Number(localItem.stock_qty || 0) - deductQty).toFixed(3))
-            ),
-          });
-        }
-      }
-    }
-
-    await enqueueOfflineAction(shopId, 'create_invoice', {
-      invoicePayload: { ...invoicePayload, id: invoiceId },
-      cartItems,
-    });
-
-    return { ...invRow, invoice_items: itemRows };
-  }
 
   // Online atomic flow:
   // 1. Auto-create customer party if Udhaar/partial payment and name+phone given without party_id
@@ -270,16 +168,11 @@ export async function createInvoice(shopId, invoicePayload, cartItems) {
         0,
         Number((Number(itemRow.stock_qty || 0) - deductQty).toFixed(3))
       );
-      const { data: updatedItem } = await supabase
+      await supabase
         .from('items')
         .update({ stock_qty: nextStock })
         .eq('id', c.item_id)
-        .eq('shop_id', shopId)
-        .select()
-        .single();
-      if (updatedItem) {
-        await upsertCachedItem(updatedItem);
-      }
+        .eq('shop_id', shopId);
     }
   }
 
@@ -296,7 +189,6 @@ export async function createInvoice(shopId, invoicePayload, cartItems) {
     });
   }
 
-  await upsertCachedInvoice(insertedInvoice, insertedItems || []);
   return { ...insertedInvoice, invoice_items: insertedItems || [] };
 }
 
@@ -309,6 +201,9 @@ export async function cancelSaleInvoice(shopId, invoiceId, reason = '') {
     .single();
 
   if (fetchErr) throw fetchErr;
+  if (inv.invoice_type === 'purchase') {
+    throw new Error('Purchase bill ko sale cancel se cancel nahi kar sakte.');
+  }
   if (inv.status === 'cancelled') {
     throw new Error('Yeh bill pehle se cancelled hai.');
   }
@@ -352,7 +247,7 @@ export async function cancelSaleInvoice(shopId, invoiceId, reason = '') {
       .single();
 
     if (itemRow) {
-      const { data: updatedItem } = await supabase
+      await supabase
         .from('items')
         .update({
           stock_qty: Number(
@@ -360,10 +255,7 @@ export async function cancelSaleInvoice(shopId, invoiceId, reason = '') {
           ),
         })
         .eq('id', c.item_id)
-        .eq('shop_id', shopId)
-        .select()
-        .single();
-      if (updatedItem) await upsertCachedItem(updatedItem);
+        .eq('shop_id', shopId);
     }
   }
 
@@ -398,7 +290,6 @@ export async function cancelSaleInvoice(shopId, invoiceId, reason = '') {
     .single();
 
   if (upErr) throw upErr;
-  await upsertCachedInvoice(cancelledInv, cancelledInv.invoice_items || []);
   return cancelledInv;
 }
 

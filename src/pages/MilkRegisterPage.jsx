@@ -130,6 +130,8 @@ export default function MilkRegisterPage({ shop }) {
         setBillFarmerId(first.id);
         setSaleForm((prev) => ({ ...prev, farmer_id: first.id }));
       }
+    } catch (err) {
+      alert(err?.message || 'Milk data load karne mein error aaya.');
     } finally {
       setLoading(false);
     }
@@ -147,6 +149,9 @@ export default function MilkRegisterPage({ shop }) {
       const updated = await saveDairyConfig(shopState, next);
       setShopState(updated);
       return next;
+    } catch (err) {
+      alert(err?.message || 'Save karne mein error aaya. Internet check karke dubara try karein.');
+      throw err;
     } finally {
       setSavingConfig(false);
     }

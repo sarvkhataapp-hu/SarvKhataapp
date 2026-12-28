@@ -1,4 +1,3 @@
-import { useState, useEffect } from 'react';
 import {
   LayoutDashboard,
   ReceiptIndianRupee,
@@ -9,15 +8,12 @@ import {
   Settings,
   Milk,
   LogOut,
-  Wifi,
-  WifiOff,
   Store,
   PackagePlus,
   FileCheck2,
 } from 'lucide-react';
 import { SHOP_TYPE_META } from '../utils/formatters';
 import { signOut } from '../services/authService';
-import { getPendingSyncCount, syncOfflineQueue } from '../services/syncService';
 import { useLanguage } from '../i18n/LanguageContext';
 
 export function getNavItems(shopType, t = (k, f) => f || k) {
@@ -59,33 +55,11 @@ export function getNavItems(shopType, t = (k, f) => f || k) {
 
 export default function AppShell({ shop, activeTab, onTabChange, children }) {
   const { t } = useLanguage();
-  const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [pendingSync, setPendingSync] = useState(0);
   const navItems = getNavItems(shop?.shop_type, t);
   const meta = SHOP_TYPE_META[shop?.shop_type] || SHOP_TYPE_META.kiryana;
 
   // Mobile bottom nav shows first 5 items (includes Milk Register for dairy!)
   const mobileNavItems = navItems.slice(0, 5);
-
-  useEffect(() => {
-    if (!shop?.id) return;
-    getPendingSyncCount(shop.id).then(setPendingSync);
-
-    const handleOnline = async () => {
-      setIsOnline(true);
-      await syncOfflineQueue(shop.id);
-      const remaining = await getPendingSyncCount(shop.id);
-      setPendingSync(remaining);
-    };
-    const handleOffline = () => setIsOnline(false);
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, [shop?.id, activeTab]);
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row">
@@ -166,34 +140,6 @@ export default function AppShell({ shop, activeTab, onTabChange, children }) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {pendingSync > 0 && (
-              <button
-                onClick={() => onTabChange('settings')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-orange-100 text-orange-800"
-                title="Pending offline items"
-              >
-                <span>{pendingSync} Pending</span>
-              </button>
-            )}
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium ${
-                isOnline
-                  ? 'bg-emerald-50 text-emerald-700'
-                  : 'bg-amber-50 text-amber-700'
-              }`}
-            >
-              {isOnline ? (
-                <>
-                  <Wifi className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{t('online')}</span>
-                </>
-              ) : (
-                <>
-                  <WifiOff className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">{t('offline')}</span>
-                </>
-              )}
-            </span>
 
             <button
               onClick={() => onTabChange('settings')}

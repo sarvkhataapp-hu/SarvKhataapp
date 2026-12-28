@@ -12,6 +12,7 @@ export default function ReportsPage({ shop }) {
   const [endDate, setEndDate] = useState(todayStr);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
   const applyPreset = (preset) => {
     setRange(preset);
@@ -35,9 +36,13 @@ export default function ReportsPage({ shop }) {
   useEffect(() => {
     let mounted = true;
     setLoading(true);
+    setLoadError('');
     getSalesReport(shop.id, startDate, endDate)
       .then((data) => {
         if (mounted) setReport(data);
+      })
+      .catch((err) => {
+        if (mounted) setLoadError(err?.message || 'Report load karne mein error aaya.');
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -81,6 +86,11 @@ export default function ReportsPage({ shop }) {
 
   return (
     <div className="space-y-5">
+      {loadError && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 font-medium">
+          {loadError}
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">

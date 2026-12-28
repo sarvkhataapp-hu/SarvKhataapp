@@ -1,36 +1,20 @@
 import { supabase } from './supabaseClient';
-import {
-  cacheMilkCollections,
-  getCachedMilkCollections,
-  upsertCachedMilkCollection,
-  removeCachedMilkCollection,
-  enqueueOfflineAction,
-  cacheShop,
-} from '../db/offlineDb';
 import { addKhataEntry } from './khataService';
 import { updateShop } from './shopService';
 
 export async function getMilkCollections(shopId) {
   if (!shopId) return [];
 
-  try {
-    const { data, error } = await supabase
-      .from('milk_collections')
-      .select('*, parties(name, phone)')
-      .eq('shop_id', shopId)
-      .order('collection_date', { ascending: false })
-      .order('created_at', { ascending: false })
-      .limit(1000);
+  const { data, error } = await supabase
+    .from('milk_collections')
+    .select('*, parties(name, phone)')
+    .eq('shop_id', shopId)
+    .order('collection_date', { ascending: false })
+    .order('created_at', { ascending: false })
+    .limit(1000);
 
-    if (error) throw error;
-    await cacheMilkCollections(shopId, data || []);
-    return data || [];
-  } catch (err) {
-    if (!navigator.onLine) {
-      return await getCachedMilkCollections(shopId);
-    }
-    throw err;
-  }
+  if (error) throw error;
+  return data || [];
 }
 
 export async function addMilkCollection(shopId, entry) {
@@ -52,17 +36,6 @@ export async function addMilkCollection(shopId, entry) {
     is_settled: false,
   };
 
-  if (!navigator.onLine) {
-    const localRow = {
-      ...payload,
-      id: `offline-milk-${Date.now()}`,
-      created_at: new Date().toISOString(),
-    };
-    await upsertCachedMilkCollection(localRow);
-    await enqueueOfflineAction(shopId, 'milk_collection', payload);
-    return localRow;
-  }
-
   const { data, error } = await supabase
     .from('milk_collections')
     .insert(payload)
@@ -70,7 +43,6 @@ export async function addMilkCollection(shopId, entry) {
     .single();
 
   if (error) throw error;
-  await upsertCachedMilkCollection(data);
   return data;
 }
 
@@ -90,14 +62,6 @@ export async function updateMilkCollection(shopId, id, updates) {
     total_amount: totalAmount,
   };
 
-  if (!navigator.onLine || String(id).startsWith('offline-milk-')) {
-    const all = await getCachedMilkCollections(shopId);
-    const existing = all.find((r) => r.id === id);
-    const merged = { ...(existing || {}), ...payload, id, shop_id: shopId };
-    await upsertCachedMilkCollection(merged);
-    return merged;
-  }
-
   const { data, error } = await supabase
     .from('milk_collections')
     .update(payload)
@@ -107,16 +71,10 @@ export async function updateMilkCollection(shopId, id, updates) {
     .single();
 
   if (error) throw error;
-  await upsertCachedMilkCollection(data);
   return data;
 }
 
 export async function deleteMilkCollection(shopId, id) {
-  if (!navigator.onLine || String(id).startsWith('offline-milk-')) {
-    await removeCachedMilkCollection(id);
-    return;
-  }
-
   const { error } = await supabase
     .from('milk_collections')
     .delete()
@@ -124,7 +82,6 @@ export async function deleteMilkCollection(shopId, id) {
     .eq('shop_id', shopId);
 
   if (error) throw error;
-  await removeCachedMilkCollection(id);
 }
 
 export async function markMilkSettled(shopId, ids, farmerId, totalAmount) {
@@ -194,20 +151,8 @@ export async function saveDairyConfig(shop, nextDairyConfig) {
     ...(shop?.settings || {}),
     dairy: nextDairyConfig,
   };
-  const updatedLocalShop = { ...shop, settings: nextSettings };
-  await cacheShop(updatedLocalShop);
-
-  if (!navigator.onLine) {
-    return updatedLocalShop;
-  }
-
-  try {
-    const saved = await updateShop(shop.id, { settings: nextSettings });
-    return saved;
-  } catch (err) {
-    console.warn('Dairy config saved locally; online sync failed:', err);
-    return updatedLocalShop;
-  }
+  const saved = await updateShop(shop.id, { settings: nextSettings });
+  return saved;
 }
 
 /**

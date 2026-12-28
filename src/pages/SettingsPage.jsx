@@ -1,8 +1,7 @@
-import { useState, useEffect } from 'react';
-import { Settings, Save, RefreshCw, LogOut, CheckCircle2 } from 'lucide-react';
+import { useState } from 'react';
+import { Settings, Save, LogOut, CheckCircle2 } from 'lucide-react';
 import { updateShop } from '../services/shopService';
 import { signOut } from '../services/authService';
-import { getPendingSyncCount, syncOfflineQueue } from '../services/syncService';
 import { SHOP_TYPE_META } from '../utils/formatters';
 import { useLanguage } from '../i18n/LanguageContext';
 
@@ -23,14 +22,7 @@ export default function SettingsPage({ shop, onShopUpdated }) {
   });
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
-
-  const [pendingCount, setPendingCount] = useState(0);
-  const [syncing, setSyncing] = useState(false);
-  const [syncMsg, setSyncMsg] = useState('');
-
-  useEffect(() => {
-    getPendingSyncCount(shop.id).then(setPendingCount);
-  }, [shop.id]);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -61,28 +53,9 @@ export default function SettingsPage({ shop, onShopUpdated }) {
       setSavedMsg('Settings save ho gayi!');
       setTimeout(() => setSavedMsg(''), 3000);
     } catch (err) {
-      alert(err.message || 'Settings save karne me error aaya.');
+      setErrorMsg(err.message || 'Settings save karne me error aaya.');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleManualSync = async () => {
-    if (!navigator.onLine) {
-      setSyncMsg('Aap abhi offline hain. Internet connect karke try karein.');
-      return;
-    }
-    setSyncing(true);
-    setSyncMsg('');
-    try {
-      const res = await syncOfflineQueue(shop.id);
-      const remaining = await getPendingSyncCount(shop.id);
-      setPendingCount(remaining);
-      setSyncMsg(
-        `Sync complete: ${res.synced} synced${res.failed ? `, ${res.failed} failed` : ''}.`
-      );
-    } finally {
-      setSyncing(false);
     }
   };
 
@@ -104,6 +77,12 @@ export default function SettingsPage({ shop, onShopUpdated }) {
           </span>
         )}
       </div>
+
+      {errorMsg && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs font-medium text-red-700">
+          {errorMsg}
+        </div>
+      )}
 
       {/* Language Switcher Card */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -140,28 +119,6 @@ export default function SettingsPage({ shop, onShopUpdated }) {
             </button>
           ))}
         </div>
-      </div>
-
-      {/* Offline Sync Card */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <div className="font-semibold text-slate-900 text-sm">
-            Offline Data Sync
-          </div>
-          <div className="text-xs text-slate-500">
-            Pending items in queue: <strong>{pendingCount}</strong>
-            {syncMsg && <span className="ml-2 text-emerald-700">{syncMsg}</span>}
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={handleManualSync}
-          disabled={syncing}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold disabled:opacity-60"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
-          <span>{syncing ? 'Syncing...' : 'Sync Now'}</span>
-        </button>
       </div>
 
       {/* Shop Profile Form */}

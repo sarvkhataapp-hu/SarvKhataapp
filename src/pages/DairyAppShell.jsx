@@ -9,8 +9,6 @@ import {
   Settings,
   RefreshCw,
   LogOut,
-  Wifi,
-  WifiOff,
   Menu,
   X,
   Plus,
@@ -27,7 +25,6 @@ import {
 import { signOut } from '../services/authService';
 import { updateShop } from '../services/shopService';
 import { getShopParties, saveParty } from '../services/partyService';
-import { getPendingSyncCount, syncOfflineQueue } from '../services/syncService';
 import {
   getMilkCollections,
   addMilkCollection,
@@ -122,8 +119,7 @@ export default function DairyAppShell({ shop, onShopUpdated }) {
   const [farmers, setFarmers] = useState([]);
   const [collections, setCollections] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [pendingSync, setPendingSync] = useState(0);
+  const [loadError, setLoadError] = useState('');
 
   // Shared modals
   const [printModal, setPrintModal] = useState(null); // { mode, data }
@@ -148,23 +144,29 @@ export default function DairyAppShell({ shop, onShopUpdated }) {
   };
 
   const updateDairyConfig = async (patch) => {
-    const next = { ...dairyConfig, ...patch };
-    const updated = await saveDairyConfig(shopState, next);
-    syncShopState(updated);
-    return next;
+    try {
+      const next = { ...dairyConfig, ...patch };
+      const updated = await saveDairyConfig(shopState, next);
+      syncShopState(updated);
+      return next;
+    } catch (err) {
+      alert(err?.message || 'Save karne mein error aaya. Internet check karke dubara try karein.');
+      throw err;
+    }
   };
 
   const loadAll = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
-      const [partiesData, milkData, pCount] = await Promise.all([
+      const [partiesData, milkData] = await Promise.all([
         getShopParties(shop.id),
         getMilkCollections(shop.id),
-        getPendingSyncCount(shop.id),
       ]);
       setFarmers(partiesData.filter((p) => p.party_type === 'farmer'));
       setCollections(milkData);
-      setPendingSync(pCount);
+    } catch (err) {
+      setLoadError(err?.message || 'Data load karne mein error aaya.');
     } finally {
       setLoading(false);
     }
@@ -173,22 +175,6 @@ export default function DairyAppShell({ shop, onShopUpdated }) {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
-
-  // Online / Offline sync listener
-  useEffect(() => {
-    const onOnline = async () => {
-      setIsOnline(true);
-      await syncOfflineQueue(shop.id);
-      setPendingSync(await getPendingSyncCount(shop.id));
-    };
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-  return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-    };
-  }, [shop.id]);
 
   // Exact Global Keyboard Shortcuts from main.py
   useEffect(() => {
@@ -366,21 +352,6 @@ export default function DairyAppShell({ shop, onShopUpdated }) {
           </div>
 
           <div className="flex items-center gap-3 text-xs shrink-0">
-            {pendingSync > 0 && (
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-semibold">
-                {pendingSync} Pending
-              </span>
-            )}
-            <span
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full font-semibold ${
-                isOnline
-                  ? t.isDark ? 'bg-emerald-500/15 text-emerald-400' : 'bg-emerald-50 text-emerald-700'
-                  : t.isDark ? 'bg-amber-500/15 text-amber-400' : 'bg-amber-50 text-amber-700'
-              }`}
-            >
-              {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
-              <span className="hidden sm:inline">{isOnline ? tr('online') : tr('offline')}</span>
-            </span>
             <span className="hidden sm:inline" style={{ color: t.textMuted }}>
               {tr('dairyUserAdmin')}
             </span>
@@ -389,6 +360,18 @@ export default function DairyAppShell({ shop, onShopUpdated }) {
 
         {/* Page Content */}
         <main className="flex-1 p-4 sm:p-5 overflow-y-auto">
+          {loadError && (
+            <div className="mb-4 rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-red-700 flex items-center justify-between gap-3">
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={loadAll}
+                className="px-3 py-1 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700"
+              >
+                Retry
+              </button>
+            </div>
+          )}
           {loading ? (
             <div className="py-20 flex flex-col items-center gap-3">
               <Loader2 className="h-8 w-8 animate-spin" style={{ color: t.accent }} />
@@ -477,8 +460,6 @@ export default function DairyAppShell({ shop, onShopUpdated }) {
               lang={lang}
               setLang={setLang}
               tr={tr}
-              pendingSync={pendingSync}
-              setPendingSync={setPendingSync}
               updateDairyConfig={updateDairyConfig}
               syncShopState={syncShopState}
               onSerialReading={setSerialReading}
@@ -2449,8 +2430,6 @@ function DairySettingsView({
   lang,
   setLang,
   tr,
-  pendingSync,
-  setPendingSync,
   updateDairyConfig,
   syncShopState,
   onSerialReading,
@@ -2463,17 +2442,20 @@ function DairySettingsView({
   const [address, setAddress] = useState(shop?.address || '');
   const [phone, setPhone] = useState(shop?.phone || '');
   const [selectedTheme, setSelectedTheme] = useState(themeName);
-  const [syncing, setSyncing] = useState(false);
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
-    const updated = await updateShop(shop.id, {
-      shop_name: name.trim(),
-      address: address.trim(),
-      phone: phone.trim(),
-    });
-    syncShopState(updated);
-    alert('Dairy Profile saved!');
+    try {
+      const updated = await updateShop(shop.id, {
+        shop_name: name.trim(),
+        address: address.trim(),
+        phone: phone.trim(),
+      });
+      syncShopState(updated);
+      alert('Dairy Profile saved!');
+    } catch (err) {
+      alert(err?.message || 'Dairy Profile save karne mein error aaya.');
+    }
   };
 
   return (
@@ -2545,31 +2527,6 @@ function DairySettingsView({
             Apply Theme
           </button>
         </div>
-      </div>
-
-      {/* Offline Sync */}
-      <div className="rounded-xl border p-5 flex flex-wrap items-center justify-between gap-3 text-sm" style={cardStyle}>
-        <div>
-          <div className="font-bold" style={{ color: t.accent }}>Cloud Backup / Offline Sync</div>
-          <div className="text-xs" style={{ color: t.textMuted }}>Pending offline items: {pendingSync}</div>
-        </div>
-        <button
-          type="button"
-          disabled={syncing}
-          onClick={async () => {
-            setSyncing(true);
-            try {
-              const res = await syncOfflineQueue(shop.id);
-              setPendingSync(await getPendingSyncCount(shop.id));
-              alert(`Sync complete: ${res.synced} synced, ${res.failed} failed.`);
-            } finally {
-              setSyncing(false);
-            }
-          }}
-          className="px-4 py-2 rounded-lg text-xs font-bold text-white bg-emerald-600 disabled:opacity-60"
-        >
-          {syncing ? 'Syncing...' : 'Sync Now'}
-        </button>
       </div>
 
       {/* Hardware, Scale, Printer & Admin PIN */}

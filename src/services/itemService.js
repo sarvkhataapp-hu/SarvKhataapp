@@ -1,33 +1,17 @@
 import { supabase } from './supabaseClient';
-import {
-  cacheItems,
-  getCachedItems,
-  upsertCachedItem,
-  removeCachedItem,
-  cacheItemBatches,
-  getCachedItemBatches,
-} from '../db/offlineDb';
 
 export async function getShopItems(shopId) {
   if (!shopId) return [];
 
-  try {
-    const { data, error } = await supabase
-      .from('items')
-      .select('*')
-      .eq('shop_id', shopId)
-      .eq('is_active', true)
-      .order('name', { ascending: true });
+  const { data, error } = await supabase
+    .from('items')
+    .select('*')
+    .eq('shop_id', shopId)
+    .eq('is_active', true)
+    .order('name', { ascending: true });
 
-    if (error) throw error;
-    await cacheItems(shopId, data || []);
-    return data || [];
-  } catch (err) {
-    if (!navigator.onLine) {
-      return await getCachedItems(shopId);
-    }
-    throw err;
-  }
+  if (error) throw error;
+  return data || [];
 }
 
 export async function saveItem(shopId, itemData, itemId = null) {
@@ -55,7 +39,6 @@ export async function saveItem(shopId, itemData, itemId = null) {
     is_active: true,
   };
 
-  let result;
   if (itemId) {
     const { data, error } = await supabase
       .from('items')
@@ -65,19 +48,16 @@ export async function saveItem(shopId, itemData, itemId = null) {
       .select()
       .single();
     if (error) throw error;
-    result = data;
-  } else {
-    const { data, error } = await supabase
-      .from('items')
-      .insert(payload)
-      .select()
-      .single();
-    if (error) throw error;
-    result = data;
+    return data;
   }
 
-  await upsertCachedItem(result);
-  return result;
+  const { data, error } = await supabase
+    .from('items')
+    .insert(payload)
+    .select()
+    .single();
+  if (error) throw error;
+  return data;
 }
 
 export async function adjustItemStock(shopId, itemId, newQty) {
@@ -91,7 +71,6 @@ export async function adjustItemStock(shopId, itemId, newQty) {
     .single();
 
   if (error) throw error;
-  await upsertCachedItem(data);
   return data;
 }
 
@@ -103,30 +82,19 @@ export async function softDeleteItem(shopId, itemId) {
     .eq('shop_id', shopId);
 
   if (error) throw error;
-  await removeCachedItem(itemId);
 }
 
 export async function getShopBatches(shopId, itemId = null) {
   if (!shopId) return [];
-  try {
-    let query = supabase
-      .from('item_batches')
-      .select('*')
-      .eq('shop_id', shopId)
-      .order('expiry_date', { ascending: true });
-    if (itemId) query = query.eq('item_id', itemId);
+  let query = supabase
+    .from('item_batches')
+    .select('*')
+    .eq('shop_id', shopId)
+    .order('expiry_date', { ascending: true });
+  if (itemId) query = query.eq('item_id', itemId);
 
-    const { data, error } = await query;
-    if (error) throw error;
-    if (!itemId) {
-      await cacheItemBatches(shopId, data || []);
-    }
-    return data || [];
-  } catch (err) {
-    if (!navigator.onLine) {
-      return await getCachedItemBatches(shopId, itemId);
-    }
-    throw err;
-  }
+  const { data, error } = await query;
+  if (error) throw error;
+  return data || [];
 }
 

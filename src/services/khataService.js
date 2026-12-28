@@ -1,37 +1,21 @@
 import { supabase } from './supabaseClient';
 import { generateUUID } from '../utils/formatters';
-import {
-  cacheKhataEntries,
-  getCachedKhataEntries,
-  upsertCachedKhataEntry,
-  upsertCachedParty,
-  enqueueOfflineAction,
-  offlineDb,
-} from '../db/offlineDb';
 
 export async function getPartyLedger(shopId, partyId) {
   if (!shopId || !partyId) return [];
 
-  try {
-    const { data, error } = await supabase
-      .from('khata_ledger')
-      .select('*, invoices(invoice_no)')
-      .eq('shop_id', shopId)
-      .eq('party_id', partyId)
-      .order('entry_date', { ascending: true });
+  const { data, error } = await supabase
+    .from('khata_ledger')
+    .select('*, invoices(invoice_no)')
+    .eq('shop_id', shopId)
+    .eq('party_id', partyId)
+    .order('entry_date', { ascending: true });
 
-    if (error) throw error;
-    await cacheKhataEntries(shopId, partyId, data || []);
-    return data || [];
-  } catch (err) {
-    if (!navigator.onLine) {
-      return await getCachedKhataEntries(shopId, partyId);
-    }
-    throw err;
-  }
+  if (error) throw error;
+  return data || [];
 }
 
-export async function addKhataEntry(shopId, entryData, options = {}) {
+export async function addKhataEntry(shopId, entryData) {
   const amount = Number(entryData.amount || 0);
   if (amount <= 0) throw new Error('Amount 0 se zyada hona chahiye.');
 
@@ -49,22 +33,6 @@ export async function addKhataEntry(shopId, entryData, options = {}) {
 
   const delta = payload.entry_type === 'debit' ? amount : -amount;
 
-  if (!navigator.onLine) {
-    const localEntry = { ...payload };
-    await upsertCachedKhataEntry(localEntry);
-    const party = await offlineDb.parties.get(payload.party_id);
-    if (party) {
-      await upsertCachedParty({
-        ...party,
-        current_balance: Number(party.current_balance || 0) + delta,
-      });
-    }
-    if (!options.skipQueue) {
-      await enqueueOfflineAction(shopId, 'khata_entry', payload);
-    }
-    return localEntry;
-  }
-
   const { data: existingEntry, error: existingErr } = await supabase
     .from('khata_ledger')
     .select('*')
@@ -75,7 +43,6 @@ export async function addKhataEntry(shopId, entryData, options = {}) {
   if (existingErr) throw existingErr;
 
   if (existingEntry) {
-    await upsertCachedKhataEntry(existingEntry);
     return existingEntry;
   }
 
@@ -95,9 +62,11 @@ export async function addKhataEntry(shopId, entryData, options = {}) {
     .eq('shop_id', shopId)
     .single();
 
-  if (!partyFetchErr && partyRow) {
+  if (partyFetchErr) throw partyFetchErr;
+
+  if (partyRow) {
     const newBalance = Number(partyRow.current_balance || 0) + delta;
-    const { data: updatedParty } = await supabase
+    const { error: partyUpErr } = await supabase
       .from('parties')
       .update({ current_balance: newBalance })
       .eq('id', payload.party_id)
@@ -105,12 +74,9 @@ export async function addKhataEntry(shopId, entryData, options = {}) {
       .select()
       .single();
 
-    if (updatedParty) {
-      await upsertCachedParty(updatedParty);
-    }
+    if (partyUpErr) throw partyUpErr;
   }
 
-  await upsertCachedKhataEntry(inserted);
   return inserted;
 }
 
@@ -139,26 +105,21 @@ export async function recalculatePartyBalance(shopId, partyId) {
     .single();
 
   if (upErr) throw upErr;
-  await upsertCachedParty(updatedParty);
   return updatedParty;
 }
 
 export async function getTodayCollectedAmount(shopId) {
   if (!shopId) return 0;
-  try {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const { data, error } = await supabase
-      .from('khata_ledger')
-      .select('amount, entry_date')
-      .eq('shop_id', shopId)
-      .eq('entry_type', 'credit')
-      .gte('entry_date', `${todayStr}T00:00:00`);
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const { data, error } = await supabase
+    .from('khata_ledger')
+    .select('amount, entry_date')
+    .eq('shop_id', shopId)
+    .eq('entry_type', 'credit')
+    .gte('entry_date', `${todayStr}T00:00:00`);
 
-    if (error) throw error;
-    return (data || []).reduce((sum, e) => sum + Number(e.amount || 0), 0);
-  } catch {
-    return 0;
-  }
+  if (error) throw error;
+  return (data || []).reduce((sum, e) => sum + Number(e.amount || 0), 0);
 }
 
 export async function deleteKhataEntry(shopId, entry) {

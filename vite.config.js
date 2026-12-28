@@ -21,7 +21,7 @@ export default defineConfig({
       manifest: {
         name: 'SarvKhata - Dukaan ka Digital Khata',
         short_name: 'SarvKhata',
-        description: 'Mobile-first offline-capable ERP for Indian Kiryana, Medical & Milk Dairy stores',
+        description: 'Mobile-first cloud ERP for Indian Kiryana, Medical & Milk Dairy stores',
         theme_color: '#ea580c',
         background_color: '#f8fafc',
         display: 'standalone',

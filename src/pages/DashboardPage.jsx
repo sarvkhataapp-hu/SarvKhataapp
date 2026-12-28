@@ -25,6 +25,7 @@ export default function DashboardPage({ shop, onNavigate }) {
   const [invoices, setInvoices] = useState([]);
   const [milkLogs, setMilkLogs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [printInvoice, setPrintInvoice] = useState(null);
 
   const isMedical = shop?.shop_type === 'medical';
@@ -44,10 +45,14 @@ export default function DashboardPage({ shop, onNavigate }) {
     Promise.all(tasks)
       .then(([it, pt, inv, mk]) => {
         if (!mounted) return;
+        setLoadError('');
         setItems(it);
         setParties(pt);
         setInvoices(inv);
         setMilkLogs(mk);
+      })
+      .catch((err) => {
+        if (mounted) setLoadError(err?.message || 'Dashboard data load karne mein error aaya.');
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -120,6 +125,14 @@ export default function DashboardPage({ shop, onNavigate }) {
     return (
       <div className="py-12 flex justify-center">
         <Loader2 className="h-7 w-7 text-orange-600 animate-spin" />
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="rounded-2xl bg-red-50 border border-red-200 p-5 text-sm text-red-700 font-medium">
+        {loadError}
       </div>
     );
   }

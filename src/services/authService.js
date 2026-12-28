@@ -1,5 +1,5 @@
+import { isAuthRetryableFetchError } from '@supabase/supabase-js';
 import { supabase } from './supabaseClient';
-import { clearOfflineCache } from '../db/offlineDb';
 
 export async function signInWithEmail(email, password) {
   const { data, error } = await supabase.auth.signInWithPassword({
@@ -56,14 +56,26 @@ export async function resendVerificationEmail(email) {
 }
 
 export async function signOut() {
-  await clearOfflineCache();
   const { error } = await supabase.auth.signOut();
   if (error) throw error;
 }
 
 export async function getCurrentSession() {
   const { data, error } = await supabase.auth.getSession();
-  if (error) throw error;
+  if (error) {
+    if (!data?.session && isAuthRetryableFetchError(error)) {
+      try {
+        const raw = localStorage.getItem(supabase.auth.storageKey);
+        if (raw) {
+          const stored = JSON.parse(raw);
+          if (stored?.user) return stored;
+        }
+      } catch {
+        // Fall through to throwing the original error
+      }
+    }
+    throw error;
+  }
   return data.session;
 }
 

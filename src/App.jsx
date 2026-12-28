@@ -19,8 +19,10 @@ import VouchersPage from './pages/VouchersPage';
 import KiryanaDashboardPage from './pages/KiryanaDashboardPage';
 import DairyAppShell from './pages/DairyAppShell';
 import AdminPanelPage from './pages/AdminPanelPage';
+import OfflineOverlay from './components/OfflineOverlay';
 import { isAdminEmail } from './services/adminService';
 import { useLanguage } from './i18n/LanguageContext';
+import { isOnline as checkOnline } from './utils/network';
 
 export default function App() {
   const { lang, setLang, t } = useLanguage();
@@ -32,11 +34,23 @@ export default function App() {
   const [recoverySaving, setRecoverySaving] = useState(false);
   const [shop, setShop] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [isAppOnline, setIsAppOnline] = useState(navigator.onLine);
+  const [checkingNetwork, setCheckingNetwork] = useState(false);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [showAdminPanel, setShowAdminPanel] = useState(() =>
     typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')
   );
   const loadedUserIdRef = useRef(null);
+  const sessionRef = useRef(null);
+  const shopRef = useRef(null);
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+
+  useEffect(() => {
+    shopRef.current = shop;
+  }, [shop]);
 
   const loadShopForSession = async (currentSession) => {
     if (!currentSession?.user) {
@@ -57,33 +71,84 @@ export default function App() {
     }
   };
 
+  const reloadSessionAndShop = async () => {
+    try {
+      const currentSession = await getCurrentSession();
+      if (currentSession) {
+        setSession(currentSession);
+        loadedUserIdRef.current = currentSession.user?.id || null;
+        await loadShopForSession(currentSession);
+      } else {
+        setLoading(false);
+      }
+    } catch {
+      setLoading(false);
+    }
+  };
+
+  const verifyConnection = async (skipCache = false) => {
+    setCheckingNetwork(true);
+    try {
+      const online = await checkOnline(skipCache);
+      setIsAppOnline(online);
+      if (online && (!sessionRef.current || !shopRef.current)) {
+        await reloadSessionAndShop();
+      }
+      return online;
+    } finally {
+      setCheckingNetwork(false);
+    }
+  };
+
   useEffect(() => {
     let mounted = true;
 
-    getCurrentSession()
-      .then((initialSession) => {
+    const init = async () => {
+      const online = await checkOnline(true);
+      if (!mounted) return;
+      setIsAppOnline(online);
+
+      try {
+        const initialSession = await getCurrentSession();
         if (!mounted) return;
         setSession(initialSession);
         loadedUserIdRef.current = initialSession?.user?.id || null;
-        return loadShopForSession(initialSession);
-      })
-      .catch(() => {
+        await loadShopForSession(initialSession);
+      } catch {
         if (mounted) setLoading(false);
-      });
+      }
+    };
+
+    init();
+
+    const handleOnlineEvent = () => {
+      verifyConnection(true);
+    };
+    const handleOfflineEvent = () => {
+      setIsAppOnline(false);
+    };
+
+    const interval = setInterval(() => {
+      verifyConnection(false);
+    }, 15000);
+
+    window.addEventListener('online', handleOnlineEvent);
+    window.addEventListener('offline', handleOfflineEvent);
 
     const unsubscribe = onAuthStateChange((newSession, event) => {
       if (event === 'PASSWORD_RECOVERY') {
         setRecoveryOpen(true);
       }
-      setSession(newSession);
       if (newSession) {
+        setSession(newSession);
         // Only show loading screen if user changed (e.g. fresh login), NOT on token refresh / app resume
         if (loadedUserIdRef.current !== newSession.user.id) {
           loadedUserIdRef.current = newSession.user.id;
           setLoading(true);
           loadShopForSession(newSession);
         }
-      } else {
+      } else if (event === 'SIGNED_OUT') {
+        setSession(null);
         loadedUserIdRef.current = null;
         setShop(null);
         setLoading(false);
@@ -92,29 +157,49 @@ export default function App() {
 
     return () => {
       mounted = false;
+      clearInterval(interval);
+      window.removeEventListener('online', handleOnlineEvent);
+      window.removeEventListener('offline', handleOfflineEvent);
       unsubscribe();
     };
   }, []);
 
+  const offlineOverlay = (
+    <OfflineOverlay
+      visible={!isAppOnline}
+      checking={checkingNetwork}
+      onRetry={() => verifyConnection(true)}
+    />
+  );
+
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3">
-        <Loader2 className="h-8 w-8 text-orange-600 animate-spin" />
-        <p className="text-sm font-medium text-slate-600">
-          {t('loadingApp')}
-        </p>
-      </div>
+      <>
+        <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center gap-3">
+          <Loader2 className="h-8 w-8 text-orange-600 animate-spin" />
+          <p className="text-sm font-medium text-slate-600">
+            {t('loadingApp')}
+          </p>
+        </div>
+        {offlineOverlay}
+      </>
     );
   }
 
   if (!session) {
-    return <AuthPage onAuthSuccess={(s) => setSession(s)} />;
+    return (
+      <>
+        <AuthPage onAuthSuccess={(s) => setSession(s)} />
+        {offlineOverlay}
+      </>
+    );
   }
 
   if (recoveryOpen) {
     const hi = lang === 'hi';
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+      <>
+        <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
         <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-sm w-full p-6 space-y-4">
           <h2 className="text-xl font-bold text-slate-900">
             {hi ? 'नया पासवर्ड सेट करें' : 'Set New Password'}
@@ -168,7 +253,9 @@ export default function App() {
             </button>
           </form>
         </div>
-      </div>
+        </div>
+        {offlineOverlay}
+      </>
     );
   }
 
@@ -177,45 +264,59 @@ export default function App() {
   // Admin Control Panel (ONLY accessible when logged in as VITE_ADMIN_EMAIL)
   if (isAdmin && showAdminPanel) {
     return (
-      <AdminPanelPage
-        user={session.user}
-        onExit={
-          shop
-            ? () => {
-                setShowAdminPanel(false);
-                if (window.location.pathname.startsWith('/admin')) {
-                  window.history.replaceState({}, '', '/');
+      <>
+        <AdminPanelPage
+          user={session.user}
+          onExit={
+            shop
+              ? () => {
+                  setShowAdminPanel(false);
+                  if (window.location.pathname.startsWith('/admin')) {
+                    window.history.replaceState({}, '', '/');
+                  }
                 }
-              }
-            : null
-        }
-      />
+              : null
+          }
+        />
+        {offlineOverlay}
+      </>
     );
   }
 
   // If admin logs in without a personal shop, open Admin Panel directly
   if (isAdmin && !shop) {
-    return <AdminPanelPage user={session.user} onExit={null} />;
+    return (
+      <>
+        <AdminPanelPage user={session.user} onExit={null} />
+        {offlineOverlay}
+      </>
+    );
   }
 
   if (!shop) {
     return (
-      <OnboardingPage
-        user={session.user}
-        onShopCreated={(createdShop) => setShop(createdShop)}
-      />
+      <>
+        <OnboardingPage
+          user={session.user}
+          onShopCreated={(createdShop) => setShop(createdShop)}
+        />
+        {offlineOverlay}
+      </>
     );
   }
 
   if (shop.subscription_status === 'suspended') {
     return (
-      <LicenseBlockedScreen
-        shop={shop}
-        onRetry={() => {
-          setLoading(true);
-          loadShopForSession(session);
-        }}
-      />
+      <>
+        <LicenseBlockedScreen
+          shop={shop}
+          onRetry={() => {
+            setLoading(true);
+            loadShopForSession(session);
+          }}
+        />
+        {offlineOverlay}
+      </>
     );
   }
 
@@ -232,6 +333,7 @@ export default function App() {
             🛡️ Admin Panel
           </button>
         )}
+        {offlineOverlay}
       </>
     );
   }
@@ -285,6 +387,7 @@ export default function App() {
           🛡️ Admin Panel
         </button>
       )}
+      {offlineOverlay}
     </>
   );
 }

@@ -21,6 +21,7 @@ export default function VouchersPage({ shop }) {
   const [vouchers, setVouchers] = useState([]);
   const [parties, setParties] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [filterType, setFilterType] = useState('all'); // 'all' | 'receipt' | 'payment'
 
   // Form Modal
@@ -43,11 +44,15 @@ export default function VouchersPage({ shop }) {
   useEffect(() => {
     let mounted = true;
     setLoading(true);
+    setLoadError('');
     Promise.all([getShopVouchers(shop.id), getShopParties(shop.id)])
       .then(([vData, pData]) => {
         if (!mounted) return;
         setVouchers(vData);
         setParties(pData);
+      })
+      .catch((err) => {
+        if (mounted) setLoadError(err?.message || 'Vouchers load karne mein error aaya.');
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -59,8 +64,13 @@ export default function VouchersPage({ shop }) {
 
   const openNewVoucher = async (type) => {
     setVoucherType(type);
-    const nextNo = await generateVoucherNo(shop.id);
-    setVoucherNo(nextNo);
+    try {
+      const nextNo = await generateVoucherNo(shop.id);
+      setVoucherNo(nextNo);
+    } catch (err) {
+      alert(err?.message || 'Voucher number generate karne mein error aaya.');
+      return;
+    }
     setForm({
       party_id: '',
       amount: '',
@@ -115,6 +125,11 @@ export default function VouchersPage({ shop }) {
 
   return (
     <div className="space-y-5">
+      {loadError && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 font-medium">
+          {loadError}
+        </div>
+      )}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">

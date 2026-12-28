@@ -24,6 +24,7 @@ export default function KhataPage({ shop }) {
   const { t } = useLanguage();
   const [parties, setParties] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all'); // 'all' | 'due' | 'settled'
 
@@ -48,9 +49,12 @@ export default function KhataPage({ shop }) {
 
   const loadParties = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const data = await getShopParties(shop.id);
       setParties(data);
+    } catch (err) {
+      setLoadError(err?.message || 'Khata data load karne mein error aaya.');
     } finally {
       setLoading(false);
     }
@@ -66,6 +70,8 @@ export default function KhataPage({ shop }) {
     try {
       const entries = await getPartyLedger(shop.id, party.id);
       setLedger(entries);
+    } catch (err) {
+      setLoadError(err?.message || 'Passbook load karne mein error aaya.');
     } finally {
       setLedgerLoading(false);
     }
@@ -530,6 +536,11 @@ export default function KhataPage({ shop }) {
   // Main Khata List View
   return (
     <div className="space-y-5">
+      {loadError && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 font-medium">
+          {loadError}
+        </div>
+      )}
       <div>
         <h2 className="text-xl font-bold text-slate-900">
           {t('khataTitle')}

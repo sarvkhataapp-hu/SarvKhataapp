@@ -25,6 +25,7 @@ export default function KiryanaDashboardPage({ shop }) {
   const [customers, setCustomers] = useState([]);
   const [collectedToday, setCollectedToday] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
 
   // Add Customer Modal
@@ -53,6 +54,7 @@ export default function KiryanaDashboardPage({ shop }) {
 
   const loadData = async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const [partiesData, todayGot] = await Promise.all([
         getShopParties(shop.id),
@@ -60,6 +62,8 @@ export default function KiryanaDashboardPage({ shop }) {
       ]);
       setCustomers(partiesData.filter((p) => p.party_type === 'customer'));
       setCollectedToday(todayGot);
+    } catch (err) {
+      setLoadError(err?.message || 'Data load karne mein error aaya.');
     } finally {
       setLoading(false);
     }
@@ -398,6 +402,11 @@ export default function KiryanaDashboardPage({ shop }) {
 
   return (
     <div className="max-w-4xl mx-auto space-y-5">
+      {loadError && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700 font-medium">
+          {loadError}
+        </div>
+      )}
       {/* Summary Cards */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4">
         <div className="bg-gradient-to-br from-rose-50 to-rose-100/50 border border-rose-100 rounded-2xl p-4 sm:p-5 relative overflow-hidden">

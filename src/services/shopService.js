@@ -1,28 +1,16 @@
 import { supabase } from './supabaseClient';
-import { cacheShop, getCachedShopByOwner } from '../db/offlineDb';
 
 export async function getUserShop(ownerId) {
   if (!ownerId) return null;
 
-  try {
-    const { data, error } = await supabase
-      .from('shops')
-      .select('*')
-      .eq('owner_id', ownerId)
-      .maybeSingle();
+  const { data, error } = await supabase
+    .from('shops')
+    .select('*')
+    .eq('owner_id', ownerId)
+    .maybeSingle();
 
-    if (error) throw error;
-    if (data) {
-      await cacheShop(data);
-    }
-    return data;
-  } catch (err) {
-    // Fallback to IndexedDB cache when offline
-    if (!navigator.onLine) {
-      return await getCachedShopByOwner(ownerId);
-    }
-    throw err;
-  }
+  if (error) throw error;
+  return data;
 }
 
 export async function createShop(ownerId, shopPayload) {
@@ -47,7 +35,6 @@ export async function createShop(ownerId, shopPayload) {
     .single();
 
   if (error) throw error;
-  await cacheShop(data);
   return data;
 }
 
@@ -60,7 +47,6 @@ export async function updateShop(shopId, updates) {
     .single();
 
   if (error) throw error;
-  await cacheShop(data);
   return data;
 }
 

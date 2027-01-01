@@ -13,8 +13,13 @@ import {
   Phone,
   MapPin,
   X,
+  Trash2,
 } from 'lucide-react';
-import { fetchAllShops, updateShopSubscription } from '../services/adminService';
+import {
+  fetchAllShops,
+  updateShopSubscription,
+  deleteShopAndUser,
+} from '../services/adminService';
 import { signOut } from '../services/authService';
 import { SHOP_TYPE_META } from '../utils/formatters';
 
@@ -30,6 +35,10 @@ export default function AdminPanelPage({ user, onExit }) {
   const [blockTarget, setBlockTarget] = useState(null);
   const [blockMsg, setBlockMsg] = useState('');
   const [supportPhone, setSupportPhone] = useState('');
+
+  // Permanent delete modal (requires typing shop name)
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
 
   const loadShops = useCallback(async () => {
     setLoading(true);
@@ -126,6 +135,31 @@ export default function AdminPanelPage({ user, onExit }) {
       setShops((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
     } catch (err) {
       alert(err.message || 'Unblock karne mein error aaya.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openDeleteModal = (shop) => {
+    setDeleteTarget(shop);
+    setDeleteConfirmText('');
+  };
+
+  const confirmDelete = async (e) => {
+    e.preventDefault();
+    if (!deleteTarget) return;
+    if (deleteConfirmText.trim() !== deleteTarget.shop_name.trim()) return;
+    setBusyId(deleteTarget.id);
+    try {
+      await deleteShopAndUser(deleteTarget.id);
+      setShops((prev) => prev.filter((s) => s.id !== deleteTarget.id));
+      setDeleteTarget(null);
+      setDeleteConfirmText('');
+    } catch (err) {
+      alert(
+        err.message ||
+          'Delete karne mein error aaya. Supabase SQL Editor mein supabase_admin_delete.sql run karein.'
+      );
     } finally {
       setBusyId(null);
     }
@@ -332,27 +366,43 @@ export default function AdminPanelPage({ user, onExit }) {
                           )}
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
-                          {isBlocked ? (
+                          <div className="inline-flex items-center gap-2">
+                            {isBlocked ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleUnblock(s)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                <span>{isBusy ? '...' : 'Unblock'}</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openBlockModal(s)}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold disabled:opacity-50"
+                              >
+                                <Ban className="h-3.5 w-3.5" />
+                                <span>{isBusy ? '...' : 'Block'}</span>
+                              </button>
+                            )}
                             <button
                               type="button"
-                              disabled={isBusy}
-                              onClick={() => handleUnblock(s)}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50"
+                              disabled={isBusy || s.owner_id === user?.id}
+                              onClick={() => openDeleteModal(s)}
+                              title={
+                                s.owner_id === user?.id
+                                  ? 'Admin cannot delete own shop'
+                                  : 'Permanently delete user & all shop data'
+                              }
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-bold disabled:opacity-40"
                             >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>{isBusy ? '...' : 'Unblock'}</span>
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Delete</span>
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => openBlockModal(s)}
-                              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold disabled:opacity-50"
-                            >
-                              <Ban className="h-3.5 w-3.5" />
-                              <span>{isBusy ? '...' : 'Block'}</span>
-                            </button>
-                          )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -422,6 +472,70 @@ export default function AdminPanelPage({ user, onExit }) {
                   className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs disabled:opacity-60"
                 >
                   {busyId === blockTarget.id ? 'Blocking...' : 'Confirm Block'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Permanent Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-red-700 flex items-center gap-2">
+                <Trash2 className="h-5 w-5" />
+                <span>Delete {deleteTarget.shop_name}?</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(null)}
+                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-800 leading-relaxed">
+              <strong>Warning:</strong> Yeh action undo nahi ho sakta! Is shop ka saara
+              backend data (bills, items, batches, parties, khata, vouchers, milk entries)
+              aur user ka login account <strong>permanently delete</strong> ho jayega.
+            </div>
+
+            <form onSubmit={confirmDelete} className="space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Confirm karne ke liye exact shop name type karein:{' '}
+                  <strong className="text-slate-900">{deleteTarget.shop_name}</strong>
+                </label>
+                <input
+                  type="text"
+                  autoFocus
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  placeholder={deleteTarget.shop_name}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-red-500"
+                />
+              </div>
+
+              <div className="flex gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteTarget(null)}
+                  className="flex-1 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-semibold text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    busyId === deleteTarget.id ||
+                    deleteConfirmText.trim() !== deleteTarget.shop_name.trim()
+                  }
+                  className="flex-1 py-2.5 rounded-xl bg-red-700 hover:bg-red-800 text-white font-bold text-xs disabled:opacity-40"
+                >
+                  {busyId === deleteTarget.id ? 'Deleting...' : 'Delete Permanently'}
                 </button>
               </div>
             </form>

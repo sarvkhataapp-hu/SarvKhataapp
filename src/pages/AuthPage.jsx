@@ -21,6 +21,7 @@ import {
   friendlyAuthError,
 } from '../services/authService';
 import { useLanguage } from '../i18n/LanguageContext';
+import Footer from '../components/Footer';
 
 function GoogleIcon() {
   return (
@@ -516,6 +517,8 @@ export default function AuthPage({ onAuthSuccess }) {
             )}
           </div>
         )}
+
+        <Footer />
       </div>
     </div>
   );

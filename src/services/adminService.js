@@ -50,3 +50,12 @@ export async function updateShopSubscription(
   return data;
 }
 
+export async function deleteShopAndUser(shopId) {
+  const { data, error } = await supabase.rpc('admin_delete_shop_and_user', {
+    target_shop_id: shopId,
+  });
+
+  if (error) throw error;
+  return data;
+}
+
